@@ -30,6 +30,7 @@ double Function_NormGauss(double x, double params[]);
 double Function_PhiByFlow(double x, double params[]);
 double Function_v2v3ByPtAndEta(double x, double params[]);
 double Function_DirectedFlowByEta(double Eta);
+double Function_P_AB(double x, double params[]);
 template <typename T> int sgn(T val);
 
 class MyUserInfo : public fastjet::PseudoJet::UserInfoBase {
@@ -91,7 +92,8 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
     TH2D* h2D_Eta_vs_v1 = new TH2D("h2D_Eta_vs_v1", "h2D_Eta_vs_v1", 20, -0.9, 0.9, 100, -0.2, 0.2);
     TH1D* h1D_AllJetsEta_PYTHIA = new TH1D("h1D_AllJetsEta_PYTHIA", "h1D_AllJetsEta_PYTHIA", 20, -0.9, 0.9);
     TH1D* h1D_AllJetsEta_HYBRID = new TH1D("h1D_AllJetsEta_HYBRID", "h1D_AllJetsEta_HYBRID", 20, -0.9, 0.9);
-    TH2F* h2F_SoftHadronRelEP = new TH2F("h2F_SoftHadronRelEP", "h2F_SoftHadronRelEP", DEF_BinningPerUnit * 2 * Pi, -Pi/2, 3*Pi/2, DEF_BinningPerUnit * 2 * 0.9, -0.9, 0.9);
+    TH2F* h2F_SoftHadronRelEP_LG = new TH2F("h2F_SoftHadronRelEP_LG", "h2F_SoftHadronRelEP_LG", DEF_BinningPerUnit * 2 * Pi, -Pi/2, 3*Pi/2, DEF_BinningPerUnit * 2 * 0.9, -0.9, 0.9);
+    TH2F* h2F_SoftHadronRelEP_SG = new TH2F("h2F_SoftHadronRelEP_SG", "h2F_SoftHadronRelEP_SG", DEF_BinningPerUnit * 2 * Pi, -Pi/2, 3*Pi/2, DEF_BinningPerUnit * 2 * 0.9, -0.9, 0.9);
     TH1F* h1F_PhiLeadMinusPsi_LG = new TH1F("h1F_PhiLeadMinusPsi_LG", "h1F_PhiLeadMinusPsi_LG", DEF_BinningPerUnit * 2 * Pi, -Pi, +Pi);
     TH1F* h1F_PhiLeadMinusPsi_SG = new TH1F("h1F_PhiLeadMinusPsi_SG", "h1F_PhiLeadMinusPsi_SG", DEF_BinningPerUnit * 2 * Pi, -Pi, +Pi);
     
@@ -175,6 +177,9 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
         }
     }
 
+    //SCALE V1
+    h2D_v1_pT_Eta->Scale(0.00001);
+
     TString str_out =  "./" + i_OutputFileName + Form("_%d", i_InstanceNo) + ".root";
     TFile* OutputFile = new TFile(str_out.Data(),"RECREATE");
     OutputFile->cd();
@@ -234,82 +239,121 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
         //PhaseSpaceHisto->GetRandom(TriggerPhaseSpaceTuple, kTRUE);
 
         //generate leading hadron
-        double Pt;
+        double pT_A, pT_B, pT_Leading, pT_Subleading;
         do{
-            Pt = h1D_PtDist->GetRandom(&TR_pT);
-        }while(fabs(Pt) <= DEF_HadLeadingPt);
+            pT_Subleading = h1D_PtDist->GetRandom(&TR_pT);
+        }while(pT_Subleading < DEF_HadSubleadingPt);
+        do{
+            pT_Leading = h1D_PtDist->GetRandom(&TR_pT);
+        }while(pT_Leading < DEF_HadLeadingPt);
+
+        //assign pTs randomly to ensure A&B are equivalent
+        if(TR_Eta.Uniform(-0.5, 0.5) > 0)
+        {
+            pT_A = pT_Leading;
+            pT_B = pT_Subleading;
+        }
+        else
+        {
+            pT_A = pT_Subleading;
+            pT_B = pT_Leading;
+        }
+
         //get particle eta
-        double Eta = TR_Eta.Uniform(-0.9, 0.9);
+        double Eta_A, Eta_B;
+        Eta_A = TR_Eta.Uniform(-0.9, 0.9);
+        Eta_B = TR_Eta.Uniform(-0.9, 0.9);
         //get elliptic flow strength from pt
-        double pseudoparams[2] = {Pt,Eta};
-        double v_2_and_v_3 = Function_v2v3ByPtAndEta(Pt, pseudoparams);
-    
+        double v2_and_v3_A, v2_and_v3_B;
+        double pseudoparams[2] = {pT_A,Eta_A};
+        v2_and_v3_A = Function_v2v3ByPtAndEta(pT_A, pseudoparams);
+        pseudoparams[0] = pT_B;
+        pseudoparams[1] = Eta_B;
+        v2_and_v3_B = Function_v2v3ByPtAndEta(pT_B, pseudoparams);
+
         /* Decision Matrix: 6 possibilities
         Eta: > 1
         Pt: < 1 >
         */
-        double v_1;
-        if(abs(Eta) > 0.6 && Pt < 0.2)
+        double v1_A, v1_B;
+        //get v1_A
+        if(abs(Eta_A) > 0.6 && pT_A < 0.2)
         {
-            v_1 = h2D_v1_pT_Eta->Interpolate(0.2, 0.6*sgn(Eta));
-            v_1 *= abs(Eta)/0.6;
+            v1_A = h2D_v1_pT_Eta->Interpolate(0.2, 0.6*sgn(Eta_A));
+            v1_A *= abs(Eta_A)/0.6;
         }
-        else if(abs(Eta) > 0.6 && Pt >= 0.2 && Pt <= 9.5)
+        else if(abs(Eta_A) > 0.6 && pT_A >= 0.2 && pT_A <= 9.5)
         {
-            v_1 = h2D_v1_pT_Eta->Interpolate(Pt, 0.6*sgn(Eta));
-            v_1 *= abs(Eta)/0.6;
+            v1_A = h2D_v1_pT_Eta->Interpolate(pT_A, 0.6*sgn(Eta_A));
+            v1_A *= abs(Eta_A)/0.6;
         }
-        else if(abs(Eta) > 0.6 && Pt > 9.5)
+        else if(abs(Eta_A) > 0.6 && pT_A > 9.5)
         {
-            v_1 = h2D_v1_pT_Eta->Interpolate(9.5, 0.6*sgn(Eta));
-            v_1 *= abs(Eta)/0.6;
+            v1_A = h2D_v1_pT_Eta->Interpolate(9.5, 0.6*sgn(Eta_A));
+            v1_A *= abs(Eta_A)/0.6;
         }
-        else if(abs(Eta) <= 0.6 && Pt < 0.2)
+        else if(abs(Eta_A) <= 0.6 && pT_A < 0.2)
         {
-            v_1 = h2D_v1_pT_Eta->Interpolate(0.2, Eta);
+            v1_A = h2D_v1_pT_Eta->Interpolate(0.2, Eta_A);
         }
-        else if(abs(Eta) <= 0.6 && Pt >= 0.2 && Pt <= 9.5)
+        else if(abs(Eta_A) <= 0.6 && pT_A >= 0.2 && pT_A <= 9.5)
         {
-            v_1 = h2D_v1_pT_Eta->Interpolate(Pt, Eta);
+            v1_A = h2D_v1_pT_Eta->Interpolate(pT_A, Eta_A);
         }
         else //eta is ok, Pt too big
         {
-            v_1 = h2D_v1_pT_Eta->Interpolate(9.5, Eta);
+            v1_A = h2D_v1_pT_Eta->Interpolate(9.5, Eta_A);
         }
-    
-        h2D_Eta_vs_v1->Fill(Eta, v_1);
 
-        double FlowParamsArray[5] = {v_1, v_2_and_v_3 * i_AllowV2, v_2_and_v_3 * i_AllowV3, V2_Angle, V3_Angle};
+        //get v1_B
+        if(abs(Eta_B) > 0.6 && pT_B < 0.2)
+        {
+            v1_B = h2D_v1_pT_Eta->Interpolate(0.2, 0.6*sgn(Eta_B));
+            v1_B *= abs(Eta_B)/0.6;
+        }
+        else if(abs(Eta_B) > 0.6 && pT_B >= 0.2 && pT_B <= 9.5)
+        {
+            v1_B = h2D_v1_pT_Eta->Interpolate(pT_B, 0.6*sgn(Eta_B));
+            v1_B *= abs(Eta_B)/0.6;
+        }
+        else if(abs(Eta_B) > 0.6 && pT_B > 9.5)
+        {
+            v1_B = h2D_v1_pT_Eta->Interpolate(9.5, 0.6*sgn(Eta_B));
+            v1_B *= abs(Eta_B)/0.6;
+        }
+        else if(abs(Eta_B) <= 0.6 && pT_B < 0.2)
+        {
+            v1_B = h2D_v1_pT_Eta->Interpolate(0.2, Eta_B);
+        }
+        else if(abs(Eta_B) <= 0.6 && pT_B >= 0.2 && pT_B <= 9.5)
+        {
+            v1_B = h2D_v1_pT_Eta->Interpolate(pT_B, Eta_B);
+        }
+        else //eta is ok, pT too big
+        {
+            v1_B = h2D_v1_pT_Eta->Interpolate(9.5, Eta_B);
+        }
 
-        double Phi = GetRandomF(Function_PhiByFlow, -Pi, +Pi, FlowParamsArray);
-        if(Phi > Pi) Phi -= 2*Pi;
-        else if(Phi < -Pi) Phi += 2*Pi;
-        //remember particle
-        ParticleMemory.push_back({Phi, Eta, Pt});
 
-        h2D_GeneratedParticles->Fill(Eta, Phi);
+        //generate trigger hadron A
+        double FlowParamsArray[5] = {v1_A, v1_B, v2_and_v3_A, v2_and_v3_B, V2_Angle};
+        double Phi_A = GetRandomF(Function_P_AB, -Pi, +Pi, FlowParamsArray);
+        if(Phi_A > Pi) Phi_A -= 2*Pi;
+        else if(Phi_A < -Pi) Phi_A += 2*Pi;
 
-        HighPtParticles.push_back({Phi, Eta, Pt});
+        //generate trigger hadron B
+        double Phi_B = Phi_A + Pi;
+        if(Phi_B > Pi) Phi_B -= 2*Pi;
+        else if(Phi_B < -Pi) Phi_B += 2*Pi;
 
-        
-        //generate subleading hadron
-        do{
-            Pt = h1D_PtDist->GetRandom(&TR_pT);
-        }while(fabs(Pt) <= DEF_HadSubleadingPt);
-        //get particle eta
-        Eta = TR_Eta.Uniform(-0.9, 0.9);
+        //Push triggers into particle memory
+        ParticleMemory.push_back({Phi_A, Eta_A, pT_A});
+        h2D_GeneratedParticles->Fill(Eta_A, Phi_A);
+        HighPtParticles.push_back({Phi_A, Eta_A, pT_A});
 
-        TRandom3 QCDFluctRNG(0);
-        Phi += (Pi + QCDFluctRNG.Gaus(0.0, DEF_BackToBackSmearingSigma));
-        while(Phi > Pi) Phi -= 2*Pi;
-        while(Phi < -Pi) Phi += 2*Pi;
-        //remember particle
-        ParticleMemory.push_back({Phi, Eta, Pt});
-
-        h2D_GeneratedParticles->Fill(Eta, Phi);
-
-        HighPtParticles.push_back({Phi, Eta, Pt});
-
+        ParticleMemory.push_back({Phi_B, Eta_B, pT_B});
+        h2D_GeneratedParticles->Fill(Eta_B, Phi_B);
+        HighPtParticles.push_back({Phi_B, Eta_B, pT_B});
 
         ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
         /*
@@ -374,7 +418,7 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
         /*
         /
         /                                                     
-        /                                           FIND JETS WITH THE ANTI-KT ALGORITHM OR FIND HIGH PT HADRONS   
+        /                                           Push jets into FASTJET environment (fragment of old code)  
         /                                                     
         /                                                     
         /                                                     
@@ -389,63 +433,15 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
 
         vector<PseudoJet> JetVector;
 
-        do{
+        ROOT::Math::PtEtaPhiMVector p_A(HighPtParticles[0][2], HighPtParticles[0][1], HighPtParticles[0][0], 0.1349766); 
+        JetVector.push_back(PseudoJet(p_A.Px(), p_A.Py(), p_A.Pz(), p_A.E()));
+        ROOT::Math::PtEtaPhiMVector p_B(HighPtParticles[1][2], HighPtParticles[1][1], HighPtParticles[1][0], 0.1349766); 
+        JetVector.push_back(PseudoJet(p_B.Px(), p_B.Py(), p_B.Pz(), p_B.E()));
 
-            Int_t HighestPtIndex = 0;
-
-            //search for highest momentum and choose corresponding particle as a primary vertex
-            for(Int_t i=0; i<HighPtParticles.size(); i++)
-            {
-                if(HighPtParticles[i][2] > HighPtParticles[HighestPtIndex][2])
-                {
-                    HighestPtIndex = i;
-                }
-            }
-
-            //push particle into jet vector
-            ROOT::Math::PtEtaPhiMVector p4(HighPtParticles[HighestPtIndex][2], HighPtParticles[HighestPtIndex][1], HighPtParticles[HighestPtIndex][0], 0.1349766); 
-            JetVector.push_back(PseudoJet(p4.Px(), p4.Py(), p4.Pz(), p4.E()));
-
-            //pop jet particle
-            HighPtParticles.erase(HighPtParticles.begin() + HighestPtIndex);
-
-            //look for other high pt particles in a radius of DEF_JetRadius because they belong to the same jet
-            for(Int_t i=0; i<HighPtParticles.size(); i++)
-            {
-
-                double DeltaEta = abs(JetVector.back().eta() - HighPtParticles[i][1]);
-                double DeltaPhi = JetVector.back().phi_std() - HighPtParticles[i][0];
-
-                //since a jet at pi and another one at -pi are equivalent, normalize
-                if(DeltaPhi > Pi) DeltaPhi -= 2* Pi;
-                else if(DeltaPhi < -Pi) DeltaPhi += 2*Pi;
-
-                double DeltaR = TMath::Sqrt(DeltaEta*DeltaEta + DeltaPhi*DeltaPhi);
-
-                if(DeltaR <= DEF_JetRadius)
-                {
-                    //pop candidate
-                    HighPtParticles.erase(HighPtParticles.begin()+i);
-                    i = -1;//start again for safety
-                }
-            }
-
-        }while(HighPtParticles.size() > 0);
-
-        //sort high pt hadrons by size to have same structure as FindJets return type
         JetVector = sorted_by_pt(JetVector);
-        //make eta cut
-        Selector Fiducial_cut_selector = SelectorAbsEtaMax(0.9 - DEF_JetRadius); // Fiducial cut for jets
-        JetVector = Fiducial_cut_selector(JetVector);
 
-        if(JetVector.size() > 0)
-        {
-            //log where jets have been found in eta
-            for(int iJet = 0; iJet < JetVector.size(); iJet++)
-            {
-                h1D_AllJetsEta_HYBRID->Fill(JetVector[iJet].eta());
-            }
-        }
+        //Selector Fiducial_cut_selector = SelectorAbsEtaMax(0.9 - DEF_JetRadius); // Fiducial cut for jets
+        //JetVector = Fiducial_cut_selector(JetVector);
 
         ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
         /*
@@ -475,10 +471,6 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
         if(JetVector.size() < 2 )continue;
 
         if(JetVector[0].eta() < 0) m_MirrorEvent = true;
-
-        if(abs(JetVector[0].eta()) > 0.9 - DEF_JetRadius) continue;
-
-        if(abs(JetVector[1].eta()) > 0.9 - DEF_JetRadius) continue;
 
         h2D_eta_vs_phi_JetCoordinates_Leading_OnlyEtaCut->Fill(JetVector[0].eta(), JetVector[0].phi_std());
 
@@ -551,13 +543,13 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
                 // Fill correlation relative to leading jet
                 if(DeltaPhi < -Pi/2) DeltaPhi += 2*Pi;
                 else if(DeltaPhi > 3*Pi/2) DeltaPhi -= 2*Pi;
-                if(particle[2] >= DEF_CorrelationMinPt && particle[2] <= DEF_CorrelationMaxPt) h2D_deta_vs_dphi_LargeGap->Fill(Sgn * particle[1] - JetVector[0].eta(), DeltaPhi);
+                if(particle[2] >= DEF_CorrelationMinPt && particle[2] <= DEF_CorrelationMaxPt) h2D_deta_vs_dphi_LargeGap->Fill(Sgn*(particle[1] - JetVector[0].eta()), DeltaPhi);
 
                 // Fill correlation relative to event plane
                 DeltaPhi = particle[0] - V2_Angle;
                 if(DeltaPhi < -Pi/2) DeltaPhi += 2*Pi;
                 else if(DeltaPhi > 3*Pi/2) DeltaPhi -= 2*Pi;
-                if(particle[2] >= DEF_CorrelationMinPt && particle[2] <= DEF_CorrelationMaxPt)h2F_SoftHadronRelEP->Fill(DeltaPhi, particle[1]);
+                if(particle[2] >= DEF_CorrelationMinPt && particle[2] <= DEF_CorrelationMaxPt)h2F_SoftHadronRelEP_LG->Fill(DeltaPhi, particle[1] * Sgn);
 
 
             }
@@ -604,13 +596,13 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
                 // Fill correlation relative to leading jet
                 if(DeltaPhi < -Pi/2) DeltaPhi += 2*Pi;
                 else if(DeltaPhi > 3*Pi/2) DeltaPhi -= 2*Pi;
-                if(particle[2] >= DEF_CorrelationMinPt && particle[2] <= DEF_CorrelationMaxPt) h2D_deta_vs_dphi_SmallGap->Fill(Sgn * particle[1] - JetVector[0].eta(), DeltaPhi);
+                if(particle[2] >= DEF_CorrelationMinPt && particle[2] <= DEF_CorrelationMaxPt) h2D_deta_vs_dphi_SmallGap->Fill(Sgn*(particle[1] - JetVector[0].eta()), DeltaPhi);
 
                 // Fill correlation relative to event plane
                 DeltaPhi = particle[0] - V2_Angle;
                 if(DeltaPhi < -Pi/2) DeltaPhi += 2*Pi;
                 else if(DeltaPhi > 3*Pi/2) DeltaPhi -= 2*Pi;
-                if(particle[2] >= DEF_CorrelationMinPt && particle[2] <= DEF_CorrelationMaxPt)h2F_SoftHadronRelEP->Fill(DeltaPhi, particle[1]);
+                if(particle[2] >= DEF_CorrelationMinPt && particle[2] <= DEF_CorrelationMaxPt)h2F_SoftHadronRelEP_SG->Fill(DeltaPhi, particle[1] * Sgn);
 
             }
 
@@ -853,7 +845,8 @@ Int_t FlowMC(int i_NoOfEvents = -1, bool i_AllowV2 = false, bool i_AllowV3 = fal
     h1D_AllJetsEta_PYTHIA->Write();
     h1D_AllJetsEta_HYBRID->Write();
     h2D_v1_pT_Eta->Write();
-    h2F_SoftHadronRelEP->Write();
+    h2F_SoftHadronRelEP_LG->Write();
+    h2F_SoftHadronRelEP_SG->Write();
     h1F_PhiLeadMinusPsi_LG->Write();
     h1F_PhiLeadMinusPsi_SG->Write();
 
@@ -1353,6 +1346,16 @@ double Function_NormGauss(double x, double params[])
     return exp(-pow(x-Mean,2)/(2*pow(Sigma,2)))* 1/(sqrt(2*Pi*pow(Sigma, 2)));
 }
 
+double Function_P_AB(double x, double params[])
+{
+    double v1_A = params[0];
+    double v1_B = params[1];
+    double v2_A = params[2];
+    double v2_B = params[3];
+    double psi_m = params[4];
+    return 1/(2*Pi) * (1+2*(v1_A*cos(x-psi_m) + v2_A*cos(2*(x-psi_m)))) * (1+2*(v1_B*cos(x+Pi-psi_m) + v2_B*cos(2*(x+Pi-psi_m))));
+}
+
 double Function_PhiByFlow(double x, double params[])
 {
     double v_1 = params[0];
@@ -1361,11 +1364,6 @@ double Function_PhiByFlow(double x, double params[])
     double v2_Angle = params[3];
     double v3_Angle = params[4];
     return (1/(2*pi))*(1+2*(v_1 * cos(x-v2_Angle) + v_2*cos(2*(x-v2_Angle)) + v_3*cos(3*(x-v3_Angle))));
-}
-
-double Function_DirectedFlowByEta(double Eta)
-{
-    return (pow(10, -3) * -0.7043 * Eta);
 }
 
 double Function_v2v3ByPtAndEta(double x, double params[])
